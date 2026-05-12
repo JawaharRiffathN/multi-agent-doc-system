@@ -1,0 +1,312 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>AI Multi-Agent System</title>
+
+    <style>
+        body {
+            font-family: Arial;
+            background: #0f172a;
+            color: white;
+            display: flex;
+            justify-content: center;
+            padding: 40px;
+        }
+
+        .container {
+            width: 650px;
+            background: #1e293b;
+            padding: 25px;
+            border-radius: 12px;
+        }
+
+        h2 {
+            text-align: center;
+        }
+
+        input, select {
+            width: 100%;
+            padding: 10px;
+            margin-top: 10px;
+            background: #0f172a;
+            border: 1px solid #334155;
+            color: white;
+            border-radius: 8px;
+        }
+
+        button {
+            width: 100%;
+            padding: 12px;
+            margin-top: 10px;
+            border: none;
+            border-radius: 8px;
+            background: #3b82f6;
+            color: white;
+            cursor: pointer;
+        }
+
+        button:disabled {
+            background: gray;
+        }
+
+        .progress-bar {
+            width: 100%;
+            height: 10px;
+            background: #334155;
+            margin-top: 15px;
+            border-radius: 10px;
+            overflow: hidden;
+        }
+
+        .progress {
+            height: 10px;
+            width: 0%;
+            background: #22c55e;
+            transition: 0.3s;
+        }
+
+        .log {
+            margin-top: 15px;
+            background: #0f172a;
+            padding: 10px;
+            height: 160px;
+            overflow-y: auto;
+            font-size: 12px;
+        }
+
+        .card {
+            margin-top: 10px;
+            padding: 10px;
+            background: #111827;
+            border-radius: 8px;
+        }
+
+        .section {
+            margin-top: 15px;
+            padding: 10px;
+            border: 1px solid #334155;
+            border-radius: 8px;
+        }
+    </style>
+</head>
+
+<body>
+
+<div class="container">
+
+    <h2>AI Multi-Agent System</h2>
+
+    <!-- MODE SELECT -->
+    <select id="mode" onchange="switchMode()">
+        <option value="zip">ZIP Upload</option>
+        <option value="folder">Folder Path</option>
+    </select>
+
+    <!-- ZIP INPUT -->
+    <div id="zipSection" class="section">
+        <input type="file" id="fileInput" />
+        <button onclick="uploadZip()">Upload ZIP & Run</button>
+    </div>
+
+    <!-- FOLDER INPUT -->
+    <div id="folderSection" class="section" style="display:none;">
+        <input type="text" id="folderPath" placeholder="Enter folder path (e.g. C:/project)" />
+        <button onclick="runFolder()">Run Folder</button>
+    </div>
+
+    <!-- PROGRESS -->
+    <div class="progress-bar">
+        <div class="progress" id="progress"></div>
+    </div>
+
+    <div class="card">
+        Status: <span id="status">Idle</span>
+    </div>
+
+    <!-- LOG -->
+    <div class="log" id="log"></div>
+
+    <!-- DOWNLOAD -->
+    <button id="downloadBtn" disabled>Download Report</button>
+
+</div>
+
+<script>
+
+let socket = null;
+let repoPath = "";
+
+// =====================
+// UI SWITCH
+// =====================
+function switchMode() {
+    let mode = document.getElementById("mode").value;
+
+    document.getElementById("zipSection").style.display =
+        mode === "zip" ? "block" : "none";
+
+    document.getElementById("folderSection").style.display =
+        mode === "folder" ? "block" : "none";
+}
+
+// =====================
+// LOG FUNCTION
+// =====================
+function log(msg) {
+    document.getElementById("log").innerHTML += msg + "<br>";
+}
+
+// =====================
+// STATUS + PROGRESS
+// =====================
+function setStatus(msg) {
+    document.getElementById("status").innerText = msg;
+}
+
+function setProgress(val) {
+    document.getElementById("progress").style.width = val + "%";
+}
+
+// =====================
+// ZIP UPLOAD
+// =====================
+function uploadZip() {
+
+    let file = document.getElementById("fileInput").files[0];
+
+    if (!file) {
+        alert("Please select ZIP file");
+        return;
+    }
+
+    let formData = new FormData();
+    formData.append("file", file);
+    formData.append("user_id", "1");
+
+    fetch("http://127.0.0.1:8000/upload", {
+        method: "POST",
+        body: formData
+    })
+    .then(res => {
+        if (!res.ok) throw new Error("Upload failed");
+        return res.json();
+    })
+    .then(data => {
+
+        log("ZIP Upload Success");
+        repoPath = data.extracted_path;
+
+        startWebSocket();
+        runAgents(repoPath);
+    })
+    .catch(err => {
+        console.error(err);
+        log("UPLOAD ERROR: " + err.message);
+        alert("Upload failed");
+    });
+}
+
+// =====================
+// FOLDER RUN
+// =====================
+function runFolder() {
+
+    let path = document.getElementById("folderPath").value;
+
+    if (!path) {
+        alert("Enter folder path");
+        return;
+    }
+
+    repoPath = path;
+
+    startWebSocket();
+    runAgents(path);
+}
+
+// =====================
+// RUN AGENTS
+// =====================
+function runAgents(path) {
+
+    if (!path) {
+        log("Missing path");
+        return;
+    }
+
+    fetch("http://127.0.0.1:8000/run-agents", {
+        method: "POST",
+        headers: {
+            "Content-Type": "application/json"
+        },
+        body: JSON.stringify({
+            repo_path: path
+        })
+    })
+    .then(res => {
+        if (!res.ok) throw new Error("Run failed");
+        return res.json();
+    })
+    .then(data => {
+        log("Analysis Completed");
+        console.log(data);
+    })
+    .catch(err => {
+        console.error(err);
+        log("RUN ERROR: " + err.message);
+    });
+}
+
+// =====================
+// WEBSOCKET
+// =====================
+function startWebSocket() {
+
+    if (socket) socket.close();
+
+    socket = new WebSocket("ws://127.0.0.1:8000/ws/progress");
+
+    socket.onopen = () => {
+        log("WebSocket connected");
+    };
+
+    socket.onmessage = (event) => {
+
+        try {
+            let data = JSON.parse(event.data);
+
+            setStatus(data.message || "Running");
+            setProgress(data.progress || 0);
+
+            log(`${data.message} - ${data.progress}%`);
+
+            if (data.progress === 100) {
+                document.getElementById("downloadBtn").disabled = false;
+            }
+
+        } catch (e) {
+            console.error("WS error:", e);
+        }
+    };
+
+    socket.onerror = (err) => {
+        console.error("WS error", err);
+        log("WebSocket error");
+    };
+
+    socket.onclose = () => {
+        log("WebSocket closed");
+    };
+}
+
+// =====================
+// DOWNLOAD
+// =====================
+document.getElementById("downloadBtn").onclick = () => {
+    window.open("http://127.0.0.1:8000/download-report");
+};
+
+</script>
+
+</body>
+</html>
